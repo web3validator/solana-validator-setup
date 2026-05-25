@@ -63,7 +63,7 @@ log_info "User           : $NEW_USER"
 # Add your own SSH public key(s) here before running.
 # Example: "ssh-ed25519 AAAA... user@host"
 SSH_PUBLIC_KEYS=(
-    # "ssh-ed25519 AAAA... your-key-here"
+    "ssh-ed25519 REDACTED-PUBLIC-KEY ubuntu@main"
 )
 
 # --- Telegram alerts (optional) ---
