@@ -297,6 +297,16 @@ solana-validator -l /mnt/ledger set-identity staked-identity.json
 | `JITO_REPO` | `jito-foundation/jito-solana` | Git repo URL (Jito only) |
 | `BAM_REGION` | `frankfurt` (mainnet) / `dallas` (testnet) | Jito BAM + NTP region |
 | `ENABLE_LTO` | `false` | LTO build for ~5–10% faster binary (Jito only) |
+| `JITO_PREBUILT` | *(empty)* | Tarball of prebuilt validator binaries: skips Rust install and the build (Jito only) |
+| `FAST` | `false` | Hot-swap spare mode: no apt upgrade, xfs accounts, no GRUB change, no reboot; starts the validator at the end (Jito only) |
+| `AUTHORIZED_KEYS_FILE` | *(empty)* | SSH public keys installed for root and the validator user before root login is disabled |
+| `KEY_DIR` | *(empty)* | e.g. `/mnt/ramdisk`: keep all validator keys in tmpfs, nothing generated or written to disk (Jito only) |
+| `IDENTITY_FILE` | *(empty)* | Unstaked identity to install into `KEY_DIR` (source is shredded) |
+| `VOTE_ACCOUNT` | *(empty)* | Vote account pubkey (no vote keypair needed) |
+| `KEYDROP_AUTHORIZED_KEY` | *(empty)* | SSH key for an SFTP-only chrooted `solana-keydrop` user whose uploads land in tmpfs |
+| `BAM_URL_OVERRIDE` / `BLOCK_ENGINE_URL_OVERRIDE` / `SHRED_RECEIVER_OVERRIDE` | *(empty)* | Override the region-derived Jito endpoints |
+| `COMMISSION_BPS` | `0` | MEV commission in basis points (Jito only) |
+| `DZ_MULTICAST` | `true` | `false` drops the DoubleZero multicast shred receiver on hosts not on DoubleZero |
 | `TELEGRAM_BOT_TOKEN` | *(empty)* | Telegram bot token for sync alerts |
 | `TELEGRAM_CHAT_ID` | *(empty)* | Telegram chat ID for sync alerts |
 
