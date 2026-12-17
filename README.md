@@ -30,7 +30,7 @@ Both scripts are fully automated and handle everything from OS hardening to vali
 - Solana CLI + useful shell aliases
 
 ### Jito-Solana specific
-- PoH core isolation via GRUB (`isolcpus`, `nohz_full`)
+- No PoH core isolation: after the Alpenglow migration agave has no PohService, so `isolcpus`/`nohz_full` and PoH pinning are not used
 - Auto thread tuning scaled to hardware (block production, TVU, replay, sigverify)
 - XDP retransmit detection (mlx5, i40e, ice, ixgbe, ena)
 - BAM (Blockspace Assembly Market) integration
@@ -255,7 +255,6 @@ sudo systemctl start solana       # start validator
 sudo journalctl -u solana -f      # follow logs
 sc                                # solana catchup --our-localhost 8899
 bamstatus                         # check BAM connection
-sudo ~/set_poh.sh                 # re-pin PoH thread (if needed)
 ```
 
 ### Firedancer
