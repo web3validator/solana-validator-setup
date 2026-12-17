@@ -496,75 +496,17 @@ printf 'tmpfs  /mnt/ramdisk  tmpfs  nodev,nosuid,noexec,nodiratime,size=1G  0  0
 log_info "Disk setup complete"
 
 #############################################################################
-# STEP 9: PoH Core Isolation (GRUB)
-# Jito does NOT auto-tune — isolate core 2 for PoH
+# STEP 9: Kernel cmdline (GRUB)
+# No PoH core isolation: since the Alpenglow migration agave does not start
+# PohService, so isolcpus/nohz_full and PoH pinning only waste a core.
 #############################################################################
 
-log_section "STEP 9: PoH Core Isolation"
+log_section "STEP 9: Kernel cmdline"
 
-POH_CORE=2
-
-HT_SIBLINGS_FILE="/sys/devices/system/cpu/cpu${POH_CORE}/topology/thread_siblings_list"
-if [ -f "$HT_SIBLINGS_FILE" ]; then
-    HT_SIBLINGS=$(cat "$HT_SIBLINGS_FILE")
-    IFS="," read -ra THREADS <<< "$HT_SIBLINGS"
-    MAIN_CORE="${THREADS[0]}"
-    HT_CORE="${THREADS[1]:-}"
-
-    if [ -n "$HT_CORE" ] && [ "$HT_CORE" != "$MAIN_CORE" ]; then
-        ISOLATE_CORES="${MAIN_CORE},${HT_CORE}"
-        LAST_CPU=$((NUM_CPUS - 1))
-        IRQ_RANGES=""
-        if [ "$MAIN_CORE" -gt 0 ]; then
-            IRQ_RANGES="0-$((MAIN_CORE - 1))"
-        fi
-        NEXT_AFTER_MAIN=$((MAIN_CORE + 1))
-        if [ "$NEXT_AFTER_MAIN" -lt "$HT_CORE" ]; then
-            [ -n "$IRQ_RANGES" ] && IRQ_RANGES="${IRQ_RANGES},"
-            IRQ_RANGES="${IRQ_RANGES}${NEXT_AFTER_MAIN}-$((HT_CORE - 1))"
-        fi
-        NEXT_AFTER_HT=$((HT_CORE + 1))
-        if [ "$NEXT_AFTER_HT" -le "$LAST_CPU" ]; then
-            [ -n "$IRQ_RANGES" ] && IRQ_RANGES="${IRQ_RANGES},"
-            IRQ_RANGES="${IRQ_RANGES}${NEXT_AFTER_HT}-${LAST_CPU}"
-        fi
-        GRUB_LINE="quiet amd_pstate=passive nvme_core.default_ps_max_latency_us=0 nohz_full=${ISOLATE_CORES} isolcpus=domain,managed_irq,${ISOLATE_CORES} irqaffinity=${IRQ_RANGES}"
-        log_info "Isolating PoH core $MAIN_CORE (HT sibling $HT_CORE)"
-    else
-        ISOLATE_CORES="${MAIN_CORE}"
-        GRUB_LINE="quiet amd_pstate=passive nvme_core.default_ps_max_latency_us=0 nohz_full=${MAIN_CORE} isolcpus=domain,managed_irq,${MAIN_CORE}"
-        log_info "Isolating PoH core $MAIN_CORE (no HT)"
-    fi
-
-    sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"${GRUB_LINE}\"|" /etc/default/grub
-    update-grub
-    log_info "GRUB updated — takes effect after reboot"
-else
-    log_warn "Could not detect CPU topology for core $POH_CORE, skipping GRUB isolation"
-fi
-
-# PoH thread pin script (run 30s after validator starts — workaround for core_affinity bug)
-cat > "$HOME_DIR/set_poh.sh" << 'POHSCRIPT'
-#!/bin/bash
-LOG_TAG="set_poh_affinity"
-echo "[$LOG_TAG] === Starting ==="
-agave_pid=$(pgrep -f "agave-validator")
-if [ -z "$agave_pid" ]; then
-    echo "[$LOG_TAG] ERROR: agave-validator not found"
-    exit 1
-fi
-echo "[$LOG_TAG] PID: $agave_pid"
-thread_pid=$(ps -T -p "$agave_pid" -o spid,comm | grep 'solPohTickProd' | awk '{print $1}')
-if [ -z "$thread_pid" ]; then
-    echo "[$LOG_TAG] ERROR: solPohTickProd thread not found"
-    exit 1
-fi
-POHSCRIPT
-echo "echo \"[\$LOG_TAG] Pinning thread \$thread_pid to CPU ${POH_CORE}\"" >> "$HOME_DIR/set_poh.sh"
-echo "taskset -cp ${POH_CORE} \"\$thread_pid\"" >> "$HOME_DIR/set_poh.sh"
-echo 'echo "[$LOG_TAG] Done"' >> "$HOME_DIR/set_poh.sh"
-chmod +x "$HOME_DIR/set_poh.sh"
-chown "$NEW_USER:$NEW_USER" "$HOME_DIR/set_poh.sh"
+GRUB_LINE="quiet amd_pstate=passive nvme_core.default_ps_max_latency_us=0"
+sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"${GRUB_LINE}\"|" /etc/default/grub
+update-grub
+log_info "GRUB updated (no core isolation) — takes effect after reboot"
 
 #############################################################################
 # STEP 10: System Tuning (sysctl, limits, CPU governor)
@@ -855,7 +797,6 @@ if [ -n "$DEFAULT_IFACE" ]; then
             NUMA_CPUS=$(lscpu -p=cpu,node 2>/dev/null | grep -v '^#' | awk -F, -v node="$NIC_NUMA" '$2==node {print $1}')
             XDP_CORES=()
             for c in $NUMA_CPUS; do
-                [ "$c" -eq "$POH_CORE" ] && continue
                 [ "$c" -le 1 ] && continue
                 [ "${#XDP_CORES[@]}" -ge 4 ] && break
                 XDP_CORES+=("$c")
@@ -952,7 +893,6 @@ ${EP_LINES}${KV_LINES}  --log ${SOLANA_DIR}/solana.log \\
   --no-os-memory-stats-reporting \\
   --no-os-cpu-stats-reporting \\
   --no-os-disk-stats-reporting \\
-  --experimental-poh-pinned-cpu-core ${POH_CORE} \\
   --block-production-num-workers ${BLOCK_PRODUCTION_WORKERS} \\
   --replay-transactions-threads ${REPLAY_TX_THREADS} \\
   --tvu-receive-threads ${TVU_RECEIVE_THREADS} \\
@@ -976,33 +916,6 @@ SVCEOF
 systemctl daemon-reload
 log_info "Service file created: /etc/systemd/system/solana.service"
 
-# PoH pin timer (30s after validator starts)
-cat > /etc/systemd/system/set-poh.service << POHSVC
-[Unit]
-Description=Pin PoH thread to isolated core
-After=solana.service
-Requires=solana.service
-
-[Service]
-Type=oneshot
-ExecStart=${HOME_DIR}/set_poh.sh
-User=root
-POHSVC
-
-cat > /etc/systemd/system/set-poh.timer << POHTMR
-[Unit]
-Description=Run set_poh 30s after solana starts
-
-[Timer]
-OnActiveSec=30
-Unit=set-poh.service
-
-[Install]
-WantedBy=solana.service
-POHTMR
-
-systemctl daemon-reload
-systemctl enable set-poh.timer
 
 #############################################################################
 # STEP 17: Install Solana CLI + Aliases
@@ -1119,7 +1032,6 @@ echo "  Block engine  : $BLOCK_ENGINE_URL"
 echo "  Shred recv    : $SHRED_RECEIVER  +  233.84.178.1:7733 (DoubleZero)"
 echo "  RAM           : ${TOTAL_RAM_GB}GB"
 echo "  CPU cores     : $PHYSICAL_CORES physical / $NUM_CPUS threads"
-echo "  PoH core      : $POH_CORE (isolated)"
 echo "  NUMA nodes    : $NUM_NUMA"
 echo ""
 log_info "Thread tuning:"
@@ -1150,7 +1062,6 @@ echo "  sudo systemctl start solana    # start validator"
 echo "  sudo journalctl -u solana -f   # follow logs"
 echo "  sc                             # check catchup"
 echo "  bamstatus                      # check BAM connection"
-echo "  sudo ~/set_poh.sh              # re-pin PoH thread"
 echo ""
 
 systemctl enable solana
@@ -1159,7 +1070,7 @@ systemctl enable sync-monitor
 send_telegram "🔧 <b>$(hostname)</b>: Jito-Solana ${JITO_TAG} setup complete (${NETWORK}, BAM: ${BAM_REGION})"
 
 log_warn "IMPORTANT: Test SSH login as '$NEW_USER' before reboot!"
-log_info "Rebooting in 30 seconds to apply GRUB PoH isolation..."
+log_info "Rebooting in 30 seconds to apply the GRUB cmdline and kernel updates..."
 log_info "Press Ctrl+C to cancel reboot."
 sleep 30
 /sbin/reboot -f
